@@ -139,7 +139,7 @@ pub fn particle2rosgrid(
 }
 
 fn map_meta_data(header: &Header, map: &BitGridMap) -> MapMetaData {
-    let origin_corner = map.to_meters(map.bounding_box().min());
+    let origin_corner = map.origin_meters();
     MapMetaData {
         map_load_time: header.stamp.clone(),
         width: map.width() as u32,
