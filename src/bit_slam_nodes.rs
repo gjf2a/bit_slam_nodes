@@ -10,16 +10,12 @@ use crate::{
 };
 use arg_vals::{ArgDocs, ArgVals};
 use particle_filter::{
-    MapInput, Particle, ParticleFilter, ParticleFilterSettings, ParticleType,
-    StraightPathDestination,
-    irobot_create3::{Bump, IrHeading, IrReading},
-    path_plan::PathsBackTo,
-    point::FloatPoint,
+    MapInput, ParticleFilter, ParticleFilterSettings, ParticleType, StraightPathDestination, clear_path_graph::ClearPathGraph, irobot_create3::{Bump, IrHeading, IrReading}, point::FloatPoint,
 };
 use r2r::{
     Node, Publisher,
     builtin_interfaces::msg::Time,
-    geometry_msgs::msg::{Point as Ros2Point, PoseStamped},
+    geometry_msgs::msg::PoseStamped,
     irobot_create_msgs::msg::{HazardDetectionVector, IrIntensity, IrIntensityVector},
     nav_msgs::msg::{OccupancyGrid, Odometry},
     sensor_msgs::msg::LaserScan,
@@ -353,6 +349,7 @@ impl RunnableNode for BitSlamNode {
         let pose_publisher = spec.publisher::<PoseStamped>(&pubs[2])?;
         let status_publisher = spec.publisher::<Ros2String>(&pubs[3])?;
         let on_path_publisher = spec.publisher::<Ros2String>(&pubs[4])?;
+        let path_graph_publisher = spec.publisher::<Ros2String>(&pubs[5])?;
         let particle_data = Arc::new(Mutex::new(ParticleData {
             particle_filter,
             last_sensor_time: None,
@@ -368,6 +365,7 @@ impl RunnableNode for BitSlamNode {
             pose_publisher,
             status_publisher,
             on_path_publisher,
+            path_graph_publisher,
             map_saved: false,
         }));
         setup.subscribe_obstacle(&mut spec, particle_data.clone())?;
@@ -384,6 +382,7 @@ impl RunnableNode for BitSlamNode {
             pose_topic_name(robot),
             status_topic_name(robot),
             on_path_topic_name(robot),
+            path_graph_topic_name(robot),
         ])
     }
 
@@ -407,6 +406,7 @@ struct ParticleData {
     pose_publisher: Publisher<PoseStamped>,
     status_publisher: Publisher<Ros2String>,
     on_path_publisher: Publisher<Ros2String>,
+    path_graph_publisher: Publisher<Ros2String>,
     map_saved: bool,
 }
 
@@ -598,7 +598,7 @@ fn publish_particle(
     sim_time: &r2r::builtin_interfaces::msg::Time,
 ) -> anyhow::Result<()> {
     let particle = particle_data.particle_filter.representative_particle();
-    if !particle_data.map_saved && PathsBackTo::done(&particle.particle) {
+    if !particle_data.map_saved {
         particle_data.save()?;
         particle_data.map_saved = true;
     }
@@ -620,6 +620,12 @@ fn publish_particle(
     let grid = particle2rosgrid(node.clone(), &particle.particle)?;
     particle_data.occupancy_grid_publisher.publish(&grid)?;
 
+    if let Some(path_graph) = ClearPathGraph::corner_current_frontier_graph(&particle.particle.map(), particle.particle.map_point()) {
+        if let Ok(json_graph) = serde_json::to_string(&path_graph) {
+            publish_str(&particle_data.path_graph_publisher, json_graph)?;
+        }
+    }
+
     let mut pose_stamped = PoseStamped {
         header: stamped_header(node)?,
         pose: pose2ros2pose(&particle.particle.estimated_pose()),
@@ -637,112 +643,6 @@ fn publish_particle(
     })
     .to_string();
     publish_str(&particle_data.status_publisher, msg)
-}
-
-pub struct BitSlamExplorerNode {
-    docs: ArgDocs,
-}
-
-impl BitSlamExplorerNode {
-    pub fn goal_publish_topic(&self, args: &ArgVals) -> anyhow::Result<String> {
-        Ok(ros2_topic_name(robot_name!(args), "bitslam_explorer_goal"))
-    }
-
-    pub fn stop_publish_topic(&self, args: &ArgVals) -> anyhow::Result<String> {
-        Ok(stop_topic_name(robot_name!(args)))
-    }
-}
-
-impl Default for BitSlamExplorerNode {
-    fn default() -> Self {
-        Self {
-            docs: ArgDocs::new("bit_slam_explorer_node", &vec![("--robot", "str", "")]),
-        }
-    }
-}
-
-impl RunnableNode for BitSlamExplorerNode {
-    fn arg_docs(&self) -> &ArgDocs {
-        &self.docs
-    }
-
-    fn arg_docs_mut(&mut self) -> &mut ArgDocs {
-        &mut self.docs
-    }
-
-    fn spec(&self, args: &ArgVals) -> anyhow::Result<NodeSpec> {
-        let robot = args.get_str_value("--robot")?;
-        let mut spec = NodeSpec::new(&ros2_node_name(robot, "explorer_node"), PERIOD)?;
-        let pubs = self.publishing_topics(args)?;
-        let subs = self.subscribing_topics(args)?;
-        let point_publisher = spec.publisher::<Ros2Point>(&pubs[0])?;
-        let stop_publisher = spec.publisher::<Ros2String>(&pubs[1])?;
-        spec.subscribe(
-            &subs[0],
-            move |particle_str: Ros2String, _| match serde_json::from_str::<Particle>(
-                &particle_str.data,
-            ) {
-                Ok(particle) => {
-                    publish_goal_from_particle(&particle, &point_publisher, &stop_publisher)
-                }
-                Err(e) => {
-                    eprintln!("Error {e} when deserializing particle");
-                }
-            },
-        )?;
-        spec.subscribe(&subs[1], move |obstacle: Ros2String, _| {
-            if let Ok(map_input) = obstacle.data.parse::<MapInput>() {
-                if let MapInput::Collision(_) = map_input {
-                    // Maybe do something here to go the other way.
-                }
-            }
-        })?;
-        Ok(spec)
-    }
-
-    fn publishing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
-        Ok(vec![
-            self.goal_publish_topic(args)?,
-            self.stop_publish_topic(args)?,
-        ])
-    }
-
-    fn subscribing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
-        let robot = robot_name!(args);
-        Ok(vec![particle_topic_name(robot), obstacle_topic_name(robot)])
-    }
-}
-
-fn publish_goal_from_particle(
-    particle: &Particle,
-    point_publisher: &Publisher<Ros2Point>,
-    stop_publisher: &Publisher<Ros2String>,
-) {
-    if let Some(target) = particle.map().exploration_target(particle.estimated_pose()) {
-        let meters = particle.map().to_meters(target);
-        let target = particle.estimate().convert_to_raw_space(&meters);
-        publish_target(target, point_publisher);
-    } else {
-        if particle.map().is_consistent() {
-            eprintln!("There is not a path but map is consistent");
-        } else {
-            eprintln!("The map is inconsistent");
-        }
-        if let Err(e) = publish_str(stop_publisher, "stop".to_string()) {
-            eprintln!("Error {e} when trying to publish stop message");
-        }
-    }
-}
-
-fn publish_target(target: FloatPoint, point_publisher: &Publisher<Ros2Point>) {
-    let msg = Ros2Point {
-        x: target[0],
-        y: target[1],
-        z: 0.0,
-    };
-    if let Err(e) = point_publisher.publish(&msg) {
-        eprintln!("Error {e} when trying to publish {msg:?}");
-    }
 }
 
 pub fn obstacle_topic_name(robot: &str) -> String {
@@ -775,4 +675,8 @@ pub fn save_topic_name(robot: &str) -> String {
 
 pub fn stop_topic_name(robot: &str) -> String {
     ros2_topic_name(robot, "bitslam_explorer_stop")
+}
+
+pub fn path_graph_topic_name(robot: &str) -> String {
+    ros2_topic_name(robot, "bitslam_path_graph")
 }

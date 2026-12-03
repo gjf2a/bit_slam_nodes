@@ -5,7 +5,7 @@ use particle_filter::{
     pose::RobotPose,
     pt,
 };
-use r2r::{builtin_interfaces::msg::Time, std_msgs::msg::Header, std_msgs::msg::String as Ros2String};
+use r2r::{builtin_interfaces::msg::Time, std_msgs::msg::Header};
 use serde_json;
 
 fn main() {
