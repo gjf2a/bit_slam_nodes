@@ -596,7 +596,6 @@ impl ParticleData {
         self.publish_pose_graph(&particle.particle)?;
         self.publish_pose(&particle.particle.estimated_pose(), &stamped_header(node)?, sim_time)?;
         self.publish_status(particle.particle_type)?;
-        todo!()
     }
 
     // TODO: This doesn't make any sense.
