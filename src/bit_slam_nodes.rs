@@ -10,7 +10,7 @@ use crate::{
 };
 use arg_vals::{ArgDocs, ArgVals};
 use particle_filter::{
-    MapInput, ParticleFilter, ParticleFilterSettings, ParticleType, StraightPathDestination, clear_path_graph::ClearPathGraph, irobot_create3::{Bump, IrHeading, IrReading}, point::FloatPoint,
+    MapInput, Particle, ParticleFilter, ParticleFilterSettings, ParticleType, StraightPathDestination, angle::{Angle, Radians}, clear_path_graph::ClearPathGraph, irobot_create3::{Bump, IrHeading, IrReading}, point::FloatPoint, pose::RobotPose,
 };
 use r2r::{
     Node, Publisher,
@@ -348,8 +348,9 @@ impl RunnableNode for BitSlamNode {
         let occupancy_grid_publisher = spec.publisher::<OccupancyGrid>(&pubs[1])?;
         let pose_publisher = spec.publisher::<PoseStamped>(&pubs[2])?;
         let status_publisher = spec.publisher::<Ros2String>(&pubs[3])?;
-        let on_path_publisher = spec.publisher::<Ros2String>(&pubs[4])?;
+        let straight_ahead_publisher = spec.publisher::<Ros2String>(&pubs[4])?;
         let path_graph_publisher = spec.publisher::<Ros2String>(&pubs[5])?;
+        let on_path_publisher = spec.publisher::<Ros2String>(&pubs[6])?;
         let particle_data = Arc::new(Mutex::new(ParticleData {
             particle_filter,
             last_sensor_time: None,
@@ -366,6 +367,7 @@ impl RunnableNode for BitSlamNode {
             status_publisher,
             on_path_publisher,
             path_graph_publisher,
+            straight_ahead_publisher,
             map_saved: false,
         }));
         setup.subscribe_obstacle(&mut spec, particle_data.clone())?;
@@ -381,8 +383,9 @@ impl RunnableNode for BitSlamNode {
             occupancy_grid_topic_name(robot),
             pose_topic_name(robot),
             status_topic_name(robot),
-            on_path_topic_name(robot),
+            straight_ahead_topic_name(robot),
             path_graph_topic_name(robot),
+            path_heading_topic_name(robot),
         ])
     }
 
@@ -405,6 +408,7 @@ struct ParticleData {
     occupancy_grid_publisher: Publisher<OccupancyGrid>,
     pose_publisher: Publisher<PoseStamped>,
     status_publisher: Publisher<Ros2String>,
+    straight_ahead_publisher: Publisher<Ros2String>,
     on_path_publisher: Publisher<Ros2String>,
     path_graph_publisher: Publisher<Ros2String>,
     map_saved: bool,
@@ -493,10 +497,9 @@ impl BitSlamSetup {
                             let ros2_string_wrapper = Ros2String {
                                 data: obst.data.clone(),
                             };
-                            if let Err(e) = publish_particle_obstacle(
+                            if let Err(e) = particle_data.publish_particle_obstacle(
                                 node,
                                 &ros2_string_wrapper,
-                                &mut particle_data,
                                 sim_time,
                             ) {
                                 eprintln!("Error {e} when updating particle filter");
@@ -525,7 +528,7 @@ impl BitSlamSetup {
             if let Some(mut particle_data) = particle_data.try_lock() {
                 let sim_time = &odom.header.stamp;
                 if particle_data.is_timely(sim_time) {
-                    if let Err(e) = publish_particle_odom(node, &odom, &mut particle_data, sim_time)
+                    if let Err(e) = particle_data.publish_particle_odom(node, &odom, sim_time)
                     {
                         eprintln!("Error {e} when updating particle filter with {odom:?}");
                     }
@@ -561,88 +564,118 @@ impl BitSlamSetup {
     }
 }
 
-fn publish_particle_obstacle(
-    node: Arc<Mutex<Node>>,
-    obst: &Ros2String,
-    particle_data: &mut ParticleData,
-    sim_time: &r2r::builtin_interfaces::msg::Time,
-) -> anyhow::Result<()> {
-    let map_input = obst.data.parse::<MapInput>()?;
-    if !map_input.is_range_obstacle() || particle_data.usable_range_reading(sim_time) {
-        particle_data.particle_filter.iterate(map_input);
-        publish_particle(node, particle_data, sim_time)?;
-    } else {
-        eprintln!(
-            "Ignoring {sim_time:?} range object; awaiting {:?}",
-            particle_data.next_range_reading
-        );
-    }
-    Ok(())
-}
-
-fn publish_particle_odom(
-    node: Arc<Mutex<Node>>,
-    odom: &Odometry,
-    particle_data: &mut ParticleData,
-    sim_time: &r2r::builtin_interfaces::msg::Time,
-) -> anyhow::Result<()> {
-    let pose = pose_from_odometry(&odom);
-    particle_data.particle_filter.iterate(MapInput::Pose(pose));
-    publish_particle(node, particle_data, sim_time)?;
-    Ok(())
-}
-
-fn publish_particle(
-    node: Arc<Mutex<Node>>,
-    particle_data: &mut ParticleData,
-    sim_time: &r2r::builtin_interfaces::msg::Time,
-) -> anyhow::Result<()> {
-    let particle = particle_data.particle_filter.representative_particle();
-    if !particle_data.map_saved {
-        particle_data.save()?;
-        particle_data.map_saved = true;
-    }
-
-    publish_str(
-        &particle_data.particle_publisher,
-        serde_json::to_string(&particle.particle)?,
-    )?;
-
-    let on_path_msg = match particle.particle.straight_path_destination() {
-        Some(spd) => match spd {
-            StraightPathDestination::Obstacle(_, distance) => format!("obstacle: {distance} meters"),
-            StraightPathDestination::Unvisited(_, distance) => format!("on_path: {distance} meters"),
-        },
-        None => "path_bug".to_string(),
-    };
-    publish_str(&particle_data.on_path_publisher, on_path_msg.to_string())?;
-
-    let grid = particle2rosgrid(node.clone(), &particle.particle)?;
-    particle_data.occupancy_grid_publisher.publish(&grid)?;
-
-    if let Some(path_graph) = ClearPathGraph::corner_current_frontier_graph(&particle.particle.map(), particle.particle.map_point()) {
-        if let Ok(json_graph) = serde_json::to_string(&path_graph) {
-            publish_str(&particle_data.path_graph_publisher, json_graph)?;
+impl ParticleData {
+    fn publish_particle_obstacle(&mut self, node: Arc<Mutex<Node>>, obst: &Ros2String, sim_time: &Time) -> anyhow::Result<()> {
+        let map_input = obst.data.parse::<MapInput>()?;
+        if !map_input.is_range_obstacle() || self.usable_range_reading(sim_time) {
+            self.particle_filter.iterate(map_input);
+            self.publish_particle(node, sim_time)?;
+        } else {
+            eprintln!(
+                "Ignoring {sim_time:?} range object; awaiting {:?}",
+                self.next_range_reading
+            );
         }
+        Ok(())
     }
 
-    let mut pose_stamped = PoseStamped {
-        header: stamped_header(node)?,
-        pose: pose2ros2pose(&particle.particle.estimated_pose()),
-    };
-    pose_stamped.header.stamp = sim_time.clone();
-    //eprintln!("estimated: {:?} raw: {:?}", particle.particle.estimated_pose(), particle.particle.estimate().last_raw_pose());
-    particle_data.pose_publisher.publish(&pose_stamped)?;
+    fn publish_particle_odom(&mut self, node: Arc<Mutex<Node>>, odom: &Odometry, sim_time: &Time) -> anyhow::Result<()> {
+        let pose = pose_from_odometry(&odom);
+        self.particle_filter.iterate(MapInput::Pose(pose));
+        self.publish_particle(node, sim_time)?;
+        Ok(())
+    }
 
-    let msg = (if particle.particle_type == ParticleType::Failure {
-        "Failed"
-    } else if particle_data.map_saved {
-        "Finished"
-    } else {
-        "Mapping"
-    })
-    .to_string();
-    publish_str(&particle_data.status_publisher, msg)
+    fn publish_particle(&mut self, node: Arc<Mutex<Node>>, sim_time: &Time) -> anyhow::Result<()> {
+        let particle = self.particle_filter.representative_particle();
+        self.save_if_needed()?;
+        self.publish_rep_particle(&particle.particle)?;
+        self.publish_straight_ahead(&particle.particle)?;
+        let grid = particle2rosgrid(node.clone(), &particle.particle)?;
+        self.occupancy_grid_publisher.publish(&grid)?;
+        self.publish_pose_graph(&particle.particle)?;
+        self.publish_pose(&particle.particle.estimated_pose(), &stamped_header(node)?, sim_time)?;
+        self.publish_status(particle.particle_type)?;
+        todo!()
+    }
+
+    // TODO: This doesn't make any sense.
+    fn save_if_needed(&mut self) -> anyhow::Result<()> {
+        if !self.map_saved {
+            self.save()?;
+            self.map_saved = true;
+        }
+        Ok(())
+    }
+
+    fn publish_rep_particle(&self, particle: &Particle) -> anyhow::Result<()> {
+        publish_str(&self.particle_publisher, serde_json::to_string(particle)?)
+    }
+
+    fn publish_straight_ahead(&self, particle: &Particle) -> anyhow::Result<()> {
+        let on_path_msg = match particle.straight_path_destination() {
+            Some(spd) => match spd {
+                StraightPathDestination::Obstacle(_, distance) => {
+                    format!("obstacle: {distance} meters")
+                }
+                StraightPathDestination::Unvisited(_, distance) => {
+                    format!("on_path: {distance} meters")
+                }
+            },
+            None => "path_bug".to_string(),
+        };
+        publish_str(&self.straight_ahead_publisher, on_path_msg.to_string())?;
+        Ok(())
+    }
+
+    fn publish_pose_graph(&self, particle: &Particle) -> anyhow::Result<()> {
+        if let Some(path_graph) = ClearPathGraph::corner_current_frontier_graph(
+            &particle.map(),
+            particle.map_point(),
+        ) {
+            if let Ok(json_graph) = serde_json::to_string(&path_graph) {
+                publish_str(&self.path_graph_publisher, json_graph)?;
+            }
+            if let Some(path) = path_graph.shortest_frontier_path_from(particle.map_point()) {
+                if path.len() >= 2 {
+                    let offset = path[1].radians_from_to(&path[0]);
+                    publish_str(&self.on_path_publisher, format!("{}", offset.as_f64()))?;
+                }
+            } else {
+                eprintln!("Could not find shortest frontier path.");
+            }
+        } else {
+            eprintln!("Could not create pose graph");
+        }
+        Ok(())
+    }
+
+    fn publish_pose(
+        &self, 
+        pose: &RobotPose<Radians>,
+        header: &Header,
+        sim_time: &Time,
+    ) -> anyhow::Result<()> {
+        let mut pose_stamped = PoseStamped {
+            header: header.clone(),
+            pose: pose2ros2pose(&pose),
+        };
+        pose_stamped.header.stamp = sim_time.clone();
+        self.pose_publisher.publish(&pose_stamped)?;
+        Ok(())
+    }
+
+    fn publish_status(&self, pt: ParticleType) -> anyhow::Result<()> {
+        let msg = (if pt == ParticleType::Failure {
+            "Failed"
+        } else if self.map_saved {
+            "Finished"
+        } else {
+            "Mapping"
+        })
+        .to_string();
+        publish_str(&self.status_publisher, msg)
+    }
 }
 
 pub fn obstacle_topic_name(robot: &str) -> String {
@@ -657,8 +690,8 @@ pub fn occupancy_grid_topic_name(robot: &str) -> String {
     ros2_topic_name(robot, "bitslam_occupancy_grid")
 }
 
-pub fn on_path_topic_name(robot: &str) -> String {
-    ros2_topic_name(robot, "bitslam_on_path")
+pub fn straight_ahead_topic_name(robot: &str) -> String {
+    ros2_topic_name(robot, "bitslam_straight_ahead")
 }
 
 pub fn pose_topic_name(robot: &str) -> String {
@@ -680,3 +713,8 @@ pub fn stop_topic_name(robot: &str) -> String {
 pub fn path_graph_topic_name(robot: &str) -> String {
     ros2_topic_name(robot, "bitslam_path_graph")
 }
+
+pub fn path_heading_topic_name(robot: &str) -> String {
+    ros2_topic_name(robot, "bitslam_path_heading")
+}
+

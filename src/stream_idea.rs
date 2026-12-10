@@ -7,7 +7,7 @@ use r2r::{
 };
 
 use crate::{
-    bit_slam_nodes::{on_path_topic_name, stop_topic_name},
+    bit_slam_nodes::{path_heading_topic_name, stop_topic_name},
     odom_topic_name,
 };
 
@@ -34,7 +34,7 @@ pub fn test1(robot: &str) -> anyhow::Result<()> {
         .subscribe::<Ros2String>(&stop_topic_name(robot), QosProfile::sensor_data())?
         .fuse();
     let mut sub_on_path = node
-        .subscribe::<Ros2String>(&on_path_topic_name(robot), QosProfile::sensor_data())?
+        .subscribe::<Ros2String>(&path_heading_topic_name(robot), QosProfile::sensor_data())?
         .fuse();
     smol::block_on(async {
         loop {
@@ -106,7 +106,7 @@ pub fn test2(robot: &str) -> anyhow::Result<()> {
     let mut sub_ir = subscribe!(node, IrIntensityVector, &format!("{robot}/ir_intensity"));
     let mut sub_odom = subscribe!(node, Odometry, &odom_topic_name(robot));
     let mut sub_stop = subscribe!(node, Ros2String, &stop_topic_name(robot));
-    let mut sub_on_path = subscribe!(node, Ros2String, &on_path_topic_name(robot));
+    let mut sub_on_path = subscribe!(node, Ros2String, &path_heading_topic_name(robot));
     smol::block_on(async {
         loop {
             futures::select! {
@@ -146,7 +146,7 @@ pub fn test3(robot: &str) -> anyhow::Result<()> {
     let mut sub_ir = subscribe!(node, IrIntensityVector, &format!("{robot}/ir_intensity"));
     let mut sub_odom = subscribe!(node, Odometry, &odom_topic_name(robot));
     let mut sub_stop = subscribe!(node, Ros2String, &stop_topic_name(robot));
-    let mut sub_on_path = subscribe!(node, Ros2String, &on_path_topic_name(robot));
+    let mut sub_on_path = subscribe!(node, Ros2String, &path_heading_topic_name(robot));
     let mut messages = AllMessages::default();
     smol::block_on(async {
         loop {

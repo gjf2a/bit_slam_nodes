@@ -20,7 +20,7 @@ use smol::lock::Mutex;
 use crate::{
     PERIOD,
     bit_slam_nodes::{
-        decode_ir, hazards_from, obstacle_topic_name, on_path_topic_name, stop_topic_name,
+        decode_ir, hazards_from, obstacle_topic_name, path_heading_topic_name, stop_topic_name,
     },
     node_struct::{NodeSpec, RunnableNode},
     odom_topic_name, robot_name,
@@ -515,7 +515,7 @@ impl RunnableNode for OnPathBumpIrNode {
             format!("{robot}/ir_intensity"),
             odom_topic_name(robot),
             stop_topic_name(robot),
-            on_path_topic_name(robot),
+            path_heading_topic_name(robot),
         ])
     }
 
