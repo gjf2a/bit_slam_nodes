@@ -587,12 +587,12 @@ impl ParticleData {
     }
 
     fn publish_particle(&mut self, node: Arc<Mutex<Node>>, sim_time: &Time) -> anyhow::Result<()> {
+        eprintln!("Entering publish_particle()");
         let particle = self.particle_filter.representative_particle();
         self.save_if_needed()?;
         self.publish_rep_particle(&particle.particle)?;
         self.publish_straight_ahead(&particle.particle)?;
-        let grid = particle2rosgrid(node.clone(), &particle.particle)?;
-        self.occupancy_grid_publisher.publish(&grid)?;
+        self.publish_occupancy_grid(&particle.particle, node.clone())?;
         self.publish_pose_graph(&particle.particle)?;
         self.publish_pose(&particle.particle.estimated_pose(), &stamped_header(node)?, sim_time)?;
         self.publish_status(particle.particle_type)?;
@@ -628,13 +628,23 @@ impl ParticleData {
         Ok(())
     }
 
+    fn publish_occupancy_grid(&self, particle: &Particle, node: Arc<Mutex<Node>>) -> anyhow::Result<()> {
+        let grid = particle2rosgrid(node.clone(), particle)?;
+        self.occupancy_grid_publisher.publish(&grid)?;
+        Ok(())
+    }
+
     fn publish_pose_graph(&self, particle: &Particle) -> anyhow::Result<()> {
+        eprintln!("Making pose graph");
         if let Some(path_graph) = ClearPathGraph::corner_current_frontier_graph(
             &particle.map(),
             particle.map_point(),
         ) {
+            eprintln!("Created pose graph");
             if let Ok(json_graph) = serde_json::to_string(&path_graph) {
                 publish_str(&self.path_graph_publisher, json_graph)?;
+            } else {
+                eprintln!("Could not serialize pose graph");
             }
             if let Some(path) = path_graph.shortest_frontier_path_from(particle.map_point()) {
                 if path.len() >= 2 {
