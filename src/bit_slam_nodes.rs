@@ -587,7 +587,6 @@ impl ParticleData {
     }
 
     fn publish_particle(&mut self, node: Arc<Mutex<Node>>, sim_time: &Time) -> anyhow::Result<()> {
-        eprintln!("Entering publish_particle()");
         let particle = self.particle_filter.representative_particle();
         //self.save_if_needed()?;
         self.publish_rep_particle(&particle.particle)?;
@@ -635,12 +634,10 @@ impl ParticleData {
     }
 
     fn publish_pose_graph(&self, particle: &Particle) -> anyhow::Result<()> {
-        eprintln!("Making pose graph");
         if let Some(path_graph) = ClearPathGraph::corner_current_frontier_graph(
             &particle.map(),
             particle.map_point(),
         ) {
-            eprintln!("Created pose graph");
             if let Ok(json_graph) = serde_json::to_string(&path_graph) {
                 publish_str(&self.path_graph_publisher, json_graph)?;
             } else {
