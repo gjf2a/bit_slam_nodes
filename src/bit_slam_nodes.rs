@@ -589,7 +589,7 @@ impl ParticleData {
     fn publish_particle(&mut self, node: Arc<Mutex<Node>>, sim_time: &Time) -> anyhow::Result<()> {
         eprintln!("Entering publish_particle()");
         let particle = self.particle_filter.representative_particle();
-        self.save_if_needed()?;
+        //self.save_if_needed()?;
         self.publish_rep_particle(&particle.particle)?;
         self.publish_straight_ahead(&particle.particle)?;
         self.publish_occupancy_grid(&particle.particle, node.clone())?;
