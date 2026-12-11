@@ -70,7 +70,7 @@ impl RunnableNode for BumpObstacleNode {
     }
 
     fn publishing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
-        Ok(vec![obstacle_topic_name(robot_name!(args))])
+        Ok(vec![map_input_topic_name(robot_name!(args))])
     }
 
     fn subscribing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
@@ -133,7 +133,7 @@ impl RunnableNode for BumpIrObstacleNode {
     }
 
     fn publishing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
-        Ok(vec![obstacle_topic_name(robot_name!(args))])
+        Ok(vec![map_input_topic_name(robot_name!(args))])
     }
 
     fn subscribing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
@@ -264,7 +264,7 @@ impl RunnableNode for ScanObstacleNode {
     }
 
     fn publishing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
-        Ok(vec![obstacle_topic_name(robot_name!(args))])
+        Ok(vec![map_input_topic_name(robot_name!(args))])
     }
 
     fn subscribing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
@@ -392,7 +392,7 @@ impl RunnableNode for BitSlamNode {
     fn subscribing_topics(&self, args: &ArgVals) -> anyhow::Result<Vec<String>> {
         let robot = robot_name!(args);
         Ok(vec![
-            obstacle_topic_name(robot),
+            map_input_topic_name(robot),
             odom_topic_name(robot),
             save_topic_name(robot),
         ])
@@ -469,7 +469,7 @@ impl BitSlamSetup {
         let node_name = ros2_node_name(&robot, "bitslam_node");
         Ok(Self {
             node_name,
-            obstacle_topic: obstacle_topic_name(&robot),
+            obstacle_topic: map_input_topic_name(&robot),
             odom_topic: odom_topic_name(&robot),
             save_topic: save_topic_name(&robot),
             settings,
@@ -688,8 +688,8 @@ impl ParticleData {
     }
 }
 
-pub fn obstacle_topic_name(robot: &str) -> String {
-    ros2_topic_name(robot, "bitslam_obstacles")
+pub fn map_input_topic_name(robot: &str) -> String {
+    ros2_topic_name(robot, "bitslam_map_inputs")
 }
 
 pub fn particle_topic_name(robot: &str) -> String {

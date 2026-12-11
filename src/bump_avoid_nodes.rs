@@ -20,7 +20,7 @@ use smol::lock::Mutex;
 use crate::{
     PERIOD,
     bit_slam_nodes::{
-        decode_ir, hazards_from, obstacle_topic_name, path_heading_topic_name, stop_topic_name,
+        decode_ir, hazards_from, map_input_topic_name, path_heading_topic_name, stop_topic_name,
     },
     node_struct::{NodeSpec, RunnableNode},
     odom_topic_name, robot_name,
@@ -116,7 +116,7 @@ impl RunnableNode for BumpTurnNode {
     fn subscribing_topics(&self, args: &arg_vals::ArgVals) -> anyhow::Result<Vec<String>> {
         let robot = robot_name!(args);
         Ok(vec![
-            obstacle_topic_name(robot),
+            map_input_topic_name(robot),
             odom_topic_name(robot),
             stop_topic_name(robot),
         ])
@@ -291,7 +291,7 @@ impl RunnableNode for SimpleBumpIrNode {
         let robot = robot_name!(args);
         Ok(vec![
             format!("{robot}/cmd_vel_stamped"),
-            obstacle_topic_name(robot),
+            map_input_topic_name(robot),
         ])
     }
 
@@ -504,7 +504,7 @@ impl RunnableNode for OnPathBumpIrNode {
         let robot = robot_name!(args);
         Ok(vec![
             format!("{robot}/cmd_vel_stamped"),
-            obstacle_topic_name(robot),
+            map_input_topic_name(robot),
         ])
     }
 
