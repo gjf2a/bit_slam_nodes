@@ -10,7 +10,13 @@ use crate::{
 };
 use arg_vals::{ArgDocs, ArgVals};
 use particle_filter::{
-    MapInput, Particle, ParticleFilter, ParticleFilterSettings, ParticleType, StraightPathDestination, angle::{Angle, Radians}, clear_path_graph::ClearPathGraph, irobot_create3::{Bump, IrHeading, IrReading}, point::FloatPoint, pose::RobotPose,
+    BitGridMap, MapInput, Particle, ParticleFilter, ParticleFilterSettings, ParticleType,
+    StraightPathDestination,
+    angle::{Angle, Radians},
+    clear_path_graph::ClearPathGraph,
+    irobot_create3::{Bump, IrHeading, IrReading},
+    point::{FloatPoint, GridPoint},
+    pose::RobotPose,
 };
 use r2r::{
     Node, Publisher,
@@ -21,6 +27,7 @@ use r2r::{
     sensor_msgs::msg::LaserScan,
     std_msgs::msg::{Header, String as Ros2String},
 };
+use serde::{Deserialize, Serialize};
 use smol::lock::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -528,8 +535,7 @@ impl BitSlamSetup {
             if let Some(mut particle_data) = particle_data.try_lock() {
                 let sim_time = &odom.header.stamp;
                 if particle_data.is_timely(sim_time) {
-                    if let Err(e) = particle_data.publish_particle_odom(node, &odom, sim_time)
-                    {
+                    if let Err(e) = particle_data.publish_particle_odom(node, &odom, sim_time) {
                         eprintln!("Error {e} when updating particle filter with {odom:?}");
                     }
                 }
@@ -565,7 +571,12 @@ impl BitSlamSetup {
 }
 
 impl ParticleData {
-    fn publish_particle_obstacle(&mut self, node: Arc<Mutex<Node>>, obst: &Ros2String, sim_time: &Time) -> anyhow::Result<()> {
+    fn publish_particle_obstacle(
+        &mut self,
+        node: Arc<Mutex<Node>>,
+        obst: &Ros2String,
+        sim_time: &Time,
+    ) -> anyhow::Result<()> {
         let map_input = obst.data.parse::<MapInput>()?;
         if !map_input.is_range_obstacle() || self.usable_range_reading(sim_time) {
             self.particle_filter.iterate(map_input);
@@ -579,7 +590,12 @@ impl ParticleData {
         Ok(())
     }
 
-    fn publish_particle_odom(&mut self, node: Arc<Mutex<Node>>, odom: &Odometry, sim_time: &Time) -> anyhow::Result<()> {
+    fn publish_particle_odom(
+        &mut self,
+        node: Arc<Mutex<Node>>,
+        odom: &Odometry,
+        sim_time: &Time,
+    ) -> anyhow::Result<()> {
         let pose = pose_from_odometry(&odom);
         self.particle_filter.iterate(MapInput::Pose(pose));
         self.publish_particle(node, sim_time)?;
@@ -593,7 +609,11 @@ impl ParticleData {
         self.publish_straight_ahead(&particle.particle)?;
         self.publish_occupancy_grid(&particle.particle, node.clone())?;
         self.publish_pose_graph(&particle.particle)?;
-        self.publish_pose(&particle.particle.estimated_pose(), &stamped_header(node)?, sim_time)?;
+        self.publish_pose(
+            &particle.particle.estimated_pose(),
+            &stamped_header(node)?,
+            sim_time,
+        )?;
         self.publish_status(particle.particle_type)?;
         Ok(())
     }
@@ -627,17 +647,20 @@ impl ParticleData {
         Ok(())
     }
 
-    fn publish_occupancy_grid(&self, particle: &Particle, node: Arc<Mutex<Node>>) -> anyhow::Result<()> {
+    fn publish_occupancy_grid(
+        &self,
+        particle: &Particle,
+        node: Arc<Mutex<Node>>,
+    ) -> anyhow::Result<()> {
         let grid = particle2rosgrid(node.clone(), particle)?;
         self.occupancy_grid_publisher.publish(&grid)?;
         Ok(())
     }
 
     fn publish_pose_graph(&self, particle: &Particle) -> anyhow::Result<()> {
-        if let Some(path_graph) = ClearPathGraph::corner_current_frontier_graph(
-            &particle.map(),
-            particle.map_point(),
-        ) {
+        if let Some(path_graph) =
+            ClearPathGraph::corner_current_frontier_graph(&particle.map(), particle.map_point())
+        {
             if let Ok(json_graph) = serde_json::to_string(&path_graph) {
                 publish_str(&self.path_graph_publisher, json_graph)?;
             } else {
@@ -645,20 +668,26 @@ impl ParticleData {
             }
             if let Some(path) = path_graph.shortest_frontier_path_from(particle.map_point()) {
                 if path.len() >= 2 {
-                    let offset = path[1].radians_from_to(&path[0]);
-                    publish_str(&self.on_path_publisher, format!("{}", offset.as_f64()))?;
+                    let json_str =
+                        serde_json::to_string(&OnPathMsg::new(path[0], path[1], particle.map()))?;
+                    publish_str(&self.on_path_publisher, format!("{json_str}"))?;
+                } else {
+                    eprintln!("Path too short");
+                    publish_str(&self.on_path_publisher ,"null".to_string())?;
                 }
             } else {
                 eprintln!("Could not find shortest frontier path.");
+                publish_str(&self.on_path_publisher ,"null".to_string())?;
             }
         } else {
             eprintln!("Could not create pose graph");
+            publish_str(&self.on_path_publisher ,"null".to_string())?;
         }
         Ok(())
     }
 
     fn publish_pose(
-        &self, 
+        &self,
         pose: &RobotPose<Radians>,
         header: &Header,
         sim_time: &Time,
@@ -682,6 +711,25 @@ impl ParticleData {
         })
         .to_string();
         publish_str(&self.status_publisher, msg)
+    }
+}
+
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq)]
+pub struct OnPathMsg {
+    start: FloatPoint,
+    direction: f64,
+    end: FloatPoint,
+}
+
+impl OnPathMsg {
+    pub fn new(start: GridPoint, end: GridPoint, map: &BitGridMap) -> Self {
+        let start = map.to_meters(start);
+        let end = map.to_meters(end);
+        Self {
+            start,
+            end,
+            direction: start.radians_from_to(&end).as_f64(),
+        }
     }
 }
 
@@ -724,4 +772,3 @@ pub fn path_graph_topic_name(robot: &str) -> String {
 pub fn path_heading_topic_name(robot: &str) -> String {
     ros2_topic_name(robot, "bitslam_path_heading")
 }
-
