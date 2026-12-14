@@ -10,12 +10,12 @@ use crate::{
 };
 use arg_vals::{ArgDocs, ArgVals};
 use particle_filter::{
-    BitGridMap, MapInput, Particle, ParticleFilter, ParticleFilterSettings, ParticleType,
+    MapInput, Particle, ParticleFilter, ParticleFilterSettings, ParticleType,
     StraightPathDestination,
-    angle::{Angle, Radians},
+    angle::Radians,
     clear_path_graph::ClearPathGraph,
     irobot_create3::{Bump, IrHeading, IrReading},
-    point::{FloatPoint, GridPoint},
+    point::FloatPoint,
     pose::RobotPose,
 };
 use r2r::{
@@ -668,9 +668,8 @@ impl ParticleData {
             }
             if let Some(path) = path_graph.shortest_frontier_path_from(particle.map_point()) {
                 if path.len() >= 2 {
-                    let json_str =
-                        serde_json::to_string(&OnPathMsg::new(path[0], path[1], particle.map()))?;
-                    publish_str(&self.on_path_publisher, format!("{json_str}"))?;
+                    let goal_point = particle.map().to_meters(path[1]);
+                    publish_str(&self.on_path_publisher, format!("{goal_point}"))?;
                 } else {
                     eprintln!("Path too short");
                     publish_str(&self.on_path_publisher ,"null".to_string())?;
@@ -711,25 +710,6 @@ impl ParticleData {
         })
         .to_string();
         publish_str(&self.status_publisher, msg)
-    }
-}
-
-#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq)]
-pub struct OnPathMsg {
-    start: FloatPoint,
-    direction: f64,
-    end: FloatPoint,
-}
-
-impl OnPathMsg {
-    pub fn new(start: GridPoint, end: GridPoint, map: &BitGridMap) -> Self {
-        let start = map.to_meters(start);
-        let end = map.to_meters(end);
-        Self {
-            start,
-            end,
-            direction: start.radians_from_to(&end).as_f64(),
-        }
     }
 }
 
