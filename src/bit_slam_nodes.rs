@@ -750,5 +750,5 @@ pub fn path_graph_topic_name(robot: &str) -> String {
 }
 
 pub fn path_heading_topic_name(robot: &str) -> String {
-    ros2_topic_name(robot, "bitslam_path_heading")
+    ros2_topic_name(robot, "bitslam_path_goto")
 }
