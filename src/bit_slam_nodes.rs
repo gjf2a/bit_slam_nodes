@@ -27,7 +27,6 @@ use r2r::{
     sensor_msgs::msg::LaserScan,
     std_msgs::msg::{Header, String as Ros2String},
 };
-use serde::{Deserialize, Serialize};
 use smol::lock::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -357,7 +356,8 @@ impl RunnableNode for BitSlamNode {
         let status_publisher = spec.publisher::<Ros2String>(&pubs[3])?;
         let straight_ahead_publisher = spec.publisher::<Ros2String>(&pubs[4])?;
         let path_graph_publisher = spec.publisher::<Ros2String>(&pubs[5])?;
-        let on_path_publisher = spec.publisher::<Ros2String>(&pubs[6])?;
+        let shortest_path_publisher = spec.publisher::<Ros2String>(&pubs[6])?;
+        let longest_shortest_path_publisher = spec.publisher::<Ros2String>(&pubs[7])?;
         let particle_data = Arc::new(Mutex::new(ParticleData {
             particle_filter,
             last_sensor_time: None,
@@ -372,7 +372,8 @@ impl RunnableNode for BitSlamNode {
             occupancy_grid_publisher,
             pose_publisher,
             status_publisher,
-            on_path_publisher,
+            shortest_path_publisher,
+            longest_shortest_path_publisher,
             path_graph_publisher,
             straight_ahead_publisher,
             map_saved: false,
@@ -392,7 +393,7 @@ impl RunnableNode for BitSlamNode {
             status_topic_name(robot),
             straight_ahead_topic_name(robot),
             path_graph_topic_name(robot),
-            path_heading_topic_name(robot),
+            shortest_path_heading_topic_name(robot),
         ])
     }
 
@@ -416,7 +417,8 @@ struct ParticleData {
     pose_publisher: Publisher<PoseStamped>,
     status_publisher: Publisher<Ros2String>,
     straight_ahead_publisher: Publisher<Ros2String>,
-    on_path_publisher: Publisher<Ros2String>,
+    shortest_path_publisher: Publisher<Ros2String>,
+    longest_shortest_path_publisher: Publisher<Ros2String>,
     path_graph_publisher: Publisher<Ros2String>,
     map_saved: bool,
 }
@@ -669,18 +671,31 @@ impl ParticleData {
             if let Some(path) = path_graph.shortest_frontier_path_from(particle.map_point()) {
                 if path.len() >= 2 {
                     let goal_point = particle.map().to_meters(path[1]);
-                    publish_str(&self.on_path_publisher, format!("{goal_point}"))?;
+                    publish_str(&self.shortest_path_publisher, format!("{goal_point}"))?;
                 } else {
                     eprintln!("Path too short");
-                    publish_str(&self.on_path_publisher ,"null".to_string())?;
+                    publish_str(&self.shortest_path_publisher ,"null".to_string())?;
                 }
             } else {
                 eprintln!("Could not find shortest frontier path.");
-                publish_str(&self.on_path_publisher ,"null".to_string())?;
+                publish_str(&self.shortest_path_publisher ,"null".to_string())?;
+            }
+            if let Some(path) = path_graph.longest_shortest_frontier_path_from(particle.map_point()) {
+                if path.len() >= 2 {
+                    let goal_point = particle.map().to_meters(path[1]);
+                    publish_str(&self.longest_shortest_path_publisher, format!("{goal_point}"))?;
+                } else {
+                    eprintln!("Path too short");
+                    publish_str(&self.longest_shortest_path_publisher ,"null".to_string())?;
+                }
+            } else {
+                eprintln!("Could not find shortest frontier path.");
+                publish_str(&self.longest_shortest_path_publisher ,"null".to_string())?;
             }
         } else {
             eprintln!("Could not create pose graph");
-            publish_str(&self.on_path_publisher ,"null".to_string())?;
+            publish_str(&self.shortest_path_publisher ,"null".to_string())?;
+            publish_str(&self.longest_shortest_path_publisher ,"null".to_string())?;
         }
         Ok(())
     }
@@ -749,6 +764,10 @@ pub fn path_graph_topic_name(robot: &str) -> String {
     ros2_topic_name(robot, "bitslam_path_graph")
 }
 
-pub fn path_heading_topic_name(robot: &str) -> String {
-    ros2_topic_name(robot, "bitslam_path_goto")
+pub fn shortest_path_heading_topic_name(robot: &str) -> String {
+    ros2_topic_name(robot, "bitslam_shortest_path_goto")
+}
+
+pub fn longest_shortest_path_heading_topic_name(robot: &str) -> String {
+    ros2_topic_name(robot, "bitslam_longest_shortest_path_goto")
 }
