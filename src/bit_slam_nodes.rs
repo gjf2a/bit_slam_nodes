@@ -394,6 +394,7 @@ impl RunnableNode for BitSlamNode {
             straight_ahead_topic_name(robot),
             path_graph_topic_name(robot),
             shortest_path_heading_topic_name(robot),
+            longest_shortest_path_heading_topic_name(robot),
         ])
     }
 
@@ -689,7 +690,7 @@ impl ParticleData {
                     publish_str(&self.longest_shortest_path_publisher ,"null".to_string())?;
                 }
             } else {
-                eprintln!("Could not find shortest frontier path.");
+                eprintln!("Could not find longest shortest frontier path.");
                 publish_str(&self.longest_shortest_path_publisher ,"null".to_string())?;
             }
         } else {
